@@ -75,6 +75,8 @@ export interface PlanEntryInput {
   branch: string | null
   /** The text the pull request should have, or null when it is not known */
   text: Text | null
+  /** For a new one, whether `branch` is a closed pull request's, to add to */
+  reuseBranch?: boolean
 }
 
 /** What publishing one entry needs to do, computed without changing anything */
@@ -85,15 +87,18 @@ export type EntryPlan = {
   trees: Trees
   /** Expected base branch name, or null when the entry below has none yet */
   expectedBase: string | null
-} & (
-  | { action: "create" }
-  /** `head` is the local head of the pull request's branch */
-  | { action: "none"; pr: PullRequest; head: string }
-  | { action: "update"; pr: PullRequest; head: string; needsMergingMain: boolean }
-  /** An update of a pull request whose head is not present locally, which
-   * `status` can describe but `submit` can't make */
-  | { action: "update"; pr: PullRequest; head: null }
-)
+} &
+  /** `head` is the local head of the branch it reuses, or null for a new
+   * branch */
+  (
+    | { action: "create"; head: string | null }
+    /** `head` is the local head of the pull request's branch */
+    | { action: "none"; pr: PullRequest; head: string }
+    | { action: "update"; pr: PullRequest; head: string; needsMergingMain: boolean }
+    /** An update of a pull request whose head is not present locally, which
+     * `status` can describe but `submit` can't make */
+    | { action: "update"; pr: PullRequest; head: null }
+  )
 
 /** One planned pull request in a full `PublishPlan` */
 interface PlannedEntry {
@@ -163,7 +168,10 @@ async function planEntry(
     base: await repo.tree(entry.changes[0].parents[0]),
   }
   const pr = entry.pullRequest
-  if (pr === null) return { action: "create", updates: [], text: null, trees, expectedBase }
+  if (pr === null) {
+    const head = entry.reuseBranch ? (refs.get(entry.branch!) ?? null) : null
+    return { action: "create", head, updates: [], text: null, trees, expectedBase }
+  }
 
   const text = entry.text ? differingParts(entry.text, githubText(pr)) : null
   const existing = { pr, text, trees, expectedBase }
@@ -220,10 +228,13 @@ export async function planPublish(
   const { repo, gh, config } = ctx
   const pullRequests = planned.map((p) => p.pullRequest)
 
-  // Fetch the branches of open pull requests in one deduplicated batch so
-  // everything below compares against the heads as GitHub reports them.
+  // Fetch the branches of open pull requests, and those that new ones reuse,
+  // in one deduplicated batch so everything below compares against the heads
+  // as GitHub reports them.
   const refs = await repo.fetchBranches(
-    pullRequests.flatMap((pr) => (pr?.state === "open" ? [pr.head, pr.base] : [])),
+    planned.flatMap(({ pullRequest: pr, branch, reuseBranch }) =>
+      pr?.state === "open" ? [pr.head, pr.base] : reuseBranch ? [branch!] : [],
+    ),
   )
   const localRef = (branch: string) => refs.get(branch) ?? null
   for (const pr of pullRequests) {
@@ -264,8 +275,6 @@ export async function planPublish(
     }
   }
 
-  const taken = await takenBranchNames(ctx, pullRequests)
-
   // GitHub refuses to change the base of a pull request in a stack. Work out
   // which stacks this run invalidates; they are dissolved before anything is
   // retargeted and rebuilt once every pull request is published. A stack with
@@ -275,12 +284,8 @@ export async function planPublish(
     stacks === null ? [] : planUnstacks(stacks, plannedBases(ctx, pullRequests))
   const midReorder = await findMidReorderRetargets(ctx, pullRequests, refs)
 
-  const branches = planned.map((p) => {
-    if (p.pullRequest !== null) return p.pullRequest.head
-    const branch = newBranchName(config, taken, p.text.title)
-    taken.add(branch)
-    return branch
-  })
+  // Every entry here has a title, so every one has a branch
+  const branches = (await branchNames(ctx, planned)) as string[]
   const line = await planEntries(
     ctx,
     planned.map((p, i) => ({ ...p, branch: branches[i] })),
@@ -607,23 +612,37 @@ async function hasRemoteChanges(
   return true
 }
 
-/** The branch names a new pull request's branch must not take: those with
- * the prefix on GitHub and in this repository, and those of the existing pull
- * requests. Empty when every pull request exists. */
-async function takenBranchNames(
-  ctx: Ctx,
-  pullRequests: (PullRequest | null)[],
-): Promise<Set<string>> {
-  if (pullRequests.every((pr) => pr !== null)) return new Set()
-  const [onGithub, tracking] = await Promise.all([
-    ctx.repo.remoteHeads([`refs/heads/${ctx.config.branchPrefix}*`]),
-    ctx.repo.remoteTrackingBranches(),
-  ])
-  return new Set([
-    ...onGithub.keys(),
-    ...tracking,
-    ...pullRequests.flatMap((pr) => (pr ? [pr.head] : [])),
-  ])
+/** What naming a pull request's branch needs */
+interface Naming {
+  pullRequest: PullRequest | null
+  branch?: string | null
+  text: Text | null
+}
+
+/**
+ * Each pull request's branch, bottom first: an existing one's head, and for a
+ * new one its `branch` or a new name from its title that no other branch has
+ * (on GitHub, in this repository, or in `entries`). null for a new one with
+ * neither.
+ */
+export async function branchNames(ctx: Ctx, entries: Naming[]): Promise<(string | null)[]> {
+  const named = (e: Naming) => e.pullRequest?.head ?? e.branch ?? null
+  const taken = new Set(entries.flatMap((e) => named(e) ?? []))
+  if (entries.some((e) => named(e) === null && e.text !== null)) {
+    const [onGithub, tracking] = await Promise.all([
+      ctx.repo.remoteHeads([`refs/heads/${ctx.config.branchPrefix}*`]),
+      ctx.repo.remoteTrackingBranches(),
+    ])
+    for (const branch of [...onGithub.keys(), ...tracking]) taken.add(branch)
+  }
+  return entries.map((e) => {
+    const given = named(e)
+    if (given !== null) return given
+    if (e.text === null) return null
+    const branch = newBranchName(ctx.config, taken, e.text.title)
+    taken.add(branch)
+    return branch
+  })
 }
 
 /** The title and body to change on an existing pull request, comparing against
@@ -679,15 +698,15 @@ async function executeOne(
   }
 
   // The commit below: the new head of the pull request below, or the bottom's
-  // merge base with main. A new pull request starts on it. An update merges it
-  // in when it needs changes to the local changes' parent. Merging the head of
-  // the branch below keeps GitHub's diff, which is against the merge base, down
-  // to this pull request's changes.
+  // merge base with main. A new pull request on a new branch starts on it. An
+  // update merges it in when it needs changes to the local changes' parent,
+  // and a new pull request on a branch a closed one left always does. Merging
+  // the head of the branch below keeps GitHub's diff, which is against the
+  // merge base, down to this pull request's changes.
   const below = parent?.oid ?? masterBase
-  let parents = plan.action === "create" ? [below] : [plan.head]
-  if (plan.action === "update" && plan.updates.includes("merge") && below !== plan.head) {
-    parents.push(below)
-  }
+  let parents = plan.head === null ? [below] : [plan.head]
+  const merge = plan.action === "create" || plan.updates.includes("merge")
+  if (plan.head !== null && merge && below !== plan.head) parents.push(below)
   const mergeMessage =
     parent === null
       ? `Merge ${config.main}`
@@ -729,7 +748,11 @@ async function executeOne(
   }
 
   let newHead: string
-  if (steps.length > 0) {
+  const reused = plan.action === "create" && plan.head !== null
+  if (reused && parents.length === 1 && (await repo.tree(parents[0])) === plan.trees.head) {
+    // The branch a closed pull request left has the local tree already
+    newHead = parents[0]
+  } else if (steps.length > 0) {
     for (const step of steps) {
       const { title, body } = descriptionText(step.description)
       const stepMessage = body === "" ? title : `${title}\n\n${body}`
@@ -737,10 +760,11 @@ async function executeOne(
     }
     newHead = parents[0]
   } else {
-    // A new pull request's commit is named for its change. An update's last
-    // commit is a merge, or brings the branch to the local tree.
+    // A new branch's commit is named for its change. An update's last commit,
+    // or one on a branch a closed pull request left, is a merge, or brings
+    // the branch to the local tree.
     const message =
-      plan.action === "create"
+      plan.action === "create" && !reused
         ? firstLine(top.description)
         : (options.message ?? (parents.length === 2 ? mergeMessage : "Update"))
     newHead = await repo.commitTree(top.commit, message, plan.trees.head, parents)
@@ -772,7 +796,9 @@ async function executeOne(
     return { result: entryResult(ctx, entry, pr.number, newHead), oid: newHead }
   }
 
-  // The base, the branch below or main, is on GitHub already
+  // The base, the branch below or main, is on GitHub already. A reused branch
+  // only moves forward, so the push needs no force.
+  if (reused) out.line("♻️", `Adding to ${branch}, the branch of a closed pull request`)
   await repo.push(newHead, branch)
   let number: number
   try {
@@ -784,9 +810,14 @@ async function executeOne(
       draft: !!options.draft,
     })
   } catch (e) {
+    const remove = `\`git push ${config.remote} --delete ${branch}\``
     throw toJjackError(e).context(
-      `The branch ${branch} was pushed and has no pull request. A rerun uses a new branch ` +
-        `name; delete this one with \`git push ${config.remote} --delete ${branch}\`.`,
+      `The branch ${branch} was pushed and has no pull request. ` +
+        (p.branch === undefined
+          ? `A rerun uses a new branch name; delete this one with ${remove}.`
+          : reused
+            ? "A rerun opens the pull request from it."
+            : `Delete it with ${remove} before a rerun, which needs the name again.`),
     )
   }
   out.line("✨", `Created new pull request #${number}: ${pullRequestUrl(config, number)}`)

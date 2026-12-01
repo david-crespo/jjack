@@ -4,7 +4,7 @@
 import { reading, type Ctx } from "../context.ts"
 import type { Config, Status, StatusActionKind, StatusEntry } from "../model.ts"
 import type { Out } from "../output.ts"
-import { planEntries, type EntryPlan } from "../publish.ts"
+import { branchNames, planEntries, type EntryPlan } from "../publish.ts"
 import { check, keptFromGithub, type Checked } from "../check.ts"
 import { localEntries, resolve } from "../resolve.ts"
 import { activeEntries, baseDir, readStackFile } from "../stack_file.ts"
@@ -24,7 +24,11 @@ export async function status(ctx: Ctx, path: string): Promise<Status> {
   ])
   const refs = await ctx.repo.fetchBranches(
     checked.entries.flatMap((e) =>
-      e.pullRequest?.state === "open" ? [e.pullRequest.head, e.pullRequest.base] : [],
+      e.pullRequest?.state === "open"
+        ? [e.pullRequest.head, e.pullRequest.base]
+        : e.reuseBranch
+          ? [e.branch!]
+          : [],
     ),
   )
 
@@ -38,13 +42,22 @@ export async function status(ctx: Ctx, path: string): Promise<Status> {
   )
   const plannable =
     firstUnknown === -1 ? checked.entries : checked.entries.slice(0, firstUnknown)
+  const branches = await branchNames(
+    ctx,
+    checked.entries.map((c) => ({
+      pullRequest: c.pullRequest,
+      branch: c.branch,
+      text: c.wanted,
+    })),
+  )
   const line = await planEntries(
     ctx,
-    plannable.map((c) => ({
+    plannable.map((c, i) => ({
       changes: c.resolved.members,
       pullRequest: c.pullRequest,
-      branch: c.pullRequest?.head ?? null,
+      branch: branches[i],
       text: c.wanted,
+      reuseBranch: c.reuseBranch,
     })),
     refs,
   )
@@ -64,10 +77,12 @@ export async function status(ctx: Ctx, path: string): Promise<Status> {
       row.title = text.text.title
       row.titleFrom = text.source
     }
+    const branch = branches[position]
+    if (branch !== null) row.branch = branch
     if (pullRequest !== null) row.state = pullRequest.state
     const plan = line?.plans[position]
     if (!plan) continue
-    row.actions = actionsFor(ctx.config, checked.entries, position, plan)
+    row.actions = actionsFor(ctx.config, checked.entries, position, plan, branch)
     const kept = keptFromGithub(checked.entries[position])
     if (kept !== null) row.keptFromGithub = kept
   }
@@ -80,11 +95,19 @@ function actionsFor(
   entries: Checked[],
   position: number,
   plan: EntryPlan,
+  branch: string | null,
 ): { kind: StatusActionKind; text: string }[] {
   const actions: { kind: StatusActionKind; text: string }[] = []
   const add = (kind: StatusActionKind, text: string) => actions.push({ kind, text })
   if (plan.action === "create") {
-    add("open", "open a pull request")
+    add(
+      "open",
+      branch === null
+        ? "open a pull request"
+        : plan.head === null
+          ? `open a pull request from the branch ${branch}`
+          : `open a pull request from the branch ${branch}, adding commits to what a closed pull request left on it`,
+    )
     return actions
   }
   if (plan.updates.includes("push")) add("push", "push the changes")

@@ -110,7 +110,7 @@ jj config set --repo jjack.branchPrefix yourname/
 
 `submit`, `land`, `sync`, and `close` take their PRs from one of two sources:
 
-- **A stack file** (JSON) listing one entry per PR, from the bottom of the stack up. Each entry has a `tip` (a bookmark or change ID) and covers every change from the previous tip (or `main`) up to it. Set `title` directly, or set `body` to a markdown path relative to the stack file: a leading `# ` heading becomes the title (falling back to `title` if absent), and the rest becomes the PR body. Keep stack files outside the repo or in an ignored directory, since jjack updates them with PR metadata and jj snapshots unignored files.
+- **A stack file** (JSON) listing one entry per PR, from the bottom of the stack up. Each entry has a `tip` (a bookmark or change ID) and covers every change from the previous tip (or `main`) up to it. A new PR's branch is the branch prefix plus the bookmark's name when the tip is a bookmark, and the prefix plus a slug of the title when it is a change ID. jjack pushes only that branch, not the bookmark. It refuses a bookmark whose branch is already on GitHub, unless a closed PR of the same changes left it there (as `close` does when a PR above still targets the branch). Then the new PR adds commits on top of it. An existing PR keeps its branch. Set `title` directly, or set `body` to a markdown path relative to the stack file: a leading `# ` heading becomes the title (falling back to `title` if absent), and the rest becomes the PR body. Keep stack files outside the repo or in an ignored directory, since jjack updates them with PR metadata and jj snapshots unignored files.
 
   ```json
   {

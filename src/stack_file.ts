@@ -20,7 +20,8 @@ import { normalizeText, splitHeading } from "./text.ts"
 /** One pull request of a stack file. People and agents write `tip`, `title`,
  * and `body`; jjack writes the rest. */
 export interface Entry {
-  /** A bookmark or a change ID: the pull request's top change */
+  /** A bookmark or a change ID: the pull request's top change. A bookmark's
+   * name, after the branch prefix, is also a new pull request's branch. */
   tip: string
   /** The title, used when there is no body file or it has no heading */
   title?: string

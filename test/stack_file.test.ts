@@ -280,7 +280,7 @@ describe.concurrent("init and status", () => {
     expect(json.entries[0].members[0].changeId).toBe(a)
     expect(json.entries[0].actions[0]).toEqual({
       kind: "open",
-      text: "open a pull request",
+      text: "open a pull request from the branch spr/a",
     })
     expect(env.gh.prs.size).toBe(0)
   })
@@ -634,6 +634,147 @@ describe.concurrent("submit", () => {
     expect(env.branch("spr/a")).toBe(foreign)
   })
 
+  it("a_bookmark_tip_names_the_branch_of_a_new_pull_request", async ({ expect }) => {
+    await using env = await TestEnv.create()
+    const a = await change(env, "a")
+    const b = await change(env, "b")
+    await env.jj(["bookmark", "create", "-r", b, "short-name"])
+    const stack = new Stack(env)
+    // A's title would give spr/short-name too, so it gets a number.
+    stack.entries([
+      { tip: a, title: "Short name" },
+      { tip: "short-name", title: "A long title the bookmark replaces" },
+    ])
+    const branches = ["spr/short-name-1", "spr/short-name"]
+
+    const json = await stack.statusJson()
+    expect(json.entries.map((e: { branch: string }) => e.branch)).toEqual(branches)
+    expect(actionTexts(json, 1)).toEqual([
+      "open a pull request from the branch spr/short-name",
+    ])
+    const dryRun = await stack.jjack("submit", ["--dry-run"])
+    expect(dryRun.text).toContain("head: spr/short-name\n")
+
+    await stack.jjack("submit")
+    const prs = stack.prs()
+    expect(prs.map((n) => env.pr(n).headRef)).toEqual(branches)
+    await env.checkPr(prs[1], "spr/short-name-1", ["b.txt"], b)
+    expect(env.branch("short-name"), "the bookmark is not pushed").toBeUndefined()
+    expect(await tracked(env, "short-name")).toBe(false)
+
+    // An existing pull request keeps its branch.
+    await env.jj(["bookmark", "rename", "short-name", "renamed"])
+    stack.edit(1, { tip: "renamed" })
+    const after = await stack.statusJson()
+    expect(after.problems).toEqual([])
+    expect(after.entries[1].branch).toBe("spr/short-name")
+  })
+
+  it("a_bookmark_tip_refuses_a_branch_that_is_taken", async ({ expect }) => {
+    await using env = await TestEnv.create()
+    const a = await change(env, "a")
+    const b = await change(env, "b")
+    await env.jj(["bookmark", "create", "-r", a, "x"])
+    await env.jj(["bookmark", "create", "-r", b, "a"])
+    const foreign = foreignBranch(env, "spr/x")
+    const stack = new Stack(env)
+    stack.entries([{ tip: "x", title: "A" }])
+
+    const json = await stack.statusJson()
+    expect(json.problems).toEqual([
+      {
+        code: "branch_taken",
+        tip: "x",
+        message:
+          "The new pull request of 'x' would have the branch spr/x, named for its bookmark, but that is already on origin, and no closed pull request of its changes left it. Rename the bookmark (`jj bookmark rename x <name>`) and set the entry's tip to the new name.",
+      },
+    ])
+    const out = await stack.tryJjack("submit")
+    expect(out.success, `submit should refuse:\n${out.text}`).toBe(false)
+    expect(out.flat).toContain("would have the branch spr/x")
+    nothingPushed(env, [], [])
+    expect(env.branch("spr/x")).toBe(foreign)
+
+    // The branch of the entry below's pull request, named for its title
+    stack.entries([{ tip: a, title: "A" }])
+    await stack.jjack("submit")
+    const [pr] = stack.prs()
+    const file = stack.read()
+    file.prs.push({ tip: "a", title: "B" })
+    stack.write(file)
+    expect((await stack.status()).flat).toContain(
+      `would have the branch spr/a, named for its bookmark, but that is the branch of #${pr}.`,
+    )
+  })
+
+  it("a_bookmark_tip_reuses_only_a_branch_its_closed_pull_request_left", async ({
+    expect,
+  }) => {
+    await using env = await TestEnv.create()
+    const a = await change(env, "a")
+    await env.jj(["bookmark", "create", "-r", a, "x"])
+    const stack = new Stack(env)
+    stack.entries([{ tip: "x", title: "A" }])
+    const codes = async () =>
+      (await stack.statusJson()).problems.map((p: { code: string }) => p.code)
+
+    // Pushed by hand with the change's content, with no pull request
+    await env.jj(["git", "push", "--named", `spr/x=${a}`])
+    expect(await codes()).toEqual(["branch_taken"])
+
+    // An open pull request of someone else's
+    const open = env.gh.openPrOutsideJjack("spr/x", "main", "Someone's A")
+    expect(await codes()).toEqual(["branch_taken"])
+
+    // Closed: reused. Closed with a commit pushed since: taken.
+    env.gh.closeOnGithub(open)
+    expect(await codes()).toEqual([])
+    const extra = await env.commit("Someone else's work", "extra.txt", "extra\n")
+    const other = await env.commitId(extra)
+    await env.pushCommit(other, "spr/x")
+    expect(await codes()).toEqual(["branch_taken"])
+    const out = await stack.tryJjack("submit")
+    expect(out.success, `submit should refuse:\n${out.text}`).toBe(false)
+    expect(env.branch("spr/x")).toBe(other)
+
+    // A reused branch that has the local tree gets no new commit.
+    await env.jj(["bookmark", "create", "-r", a, "y"])
+    await env.jj(["git", "push", "--named", `spr/y=${a}`])
+    env.gh.closeOnGithub(env.gh.openPrOutsideJjack("spr/y", "main", "A"))
+    stack.entries([{ tip: "y", title: "A" }])
+    await stack.jjack("submit")
+    const [pr] = stack.prs()
+    expect([env.pr(pr).headRef, env.pr(pr).state]).toEqual(["spr/y", "open"])
+    expect(env.branch("spr/y")).toBe(await env.commitId(a))
+  })
+
+  it("a_bookmark_tip_that_is_not_a_branch_name_is_a_problem", async ({ expect }) => {
+    await using env = await TestEnv.create()
+    const a = await change(env, "a")
+    const b = await change(env, "b")
+    // jj takes these names quoted, and git refuses them
+    await env.jj(["bookmark", "create", "-r", a, '"has space"'])
+    await env.jj(["bookmark", "create", "-r", b, '"a..b"'])
+    const stack = new Stack(env)
+    stack.entries([
+      { tip: "has space", title: "A" },
+      { tip: "a..b", title: "B" },
+    ])
+    const json = await stack.statusJson()
+    expect(
+      json.problems.map((p: { code: string; tip: string }) => [p.code, p.tip]),
+    ).toEqual([
+      ["branch_invalid", "has space"],
+      ["branch_invalid", "a..b"],
+    ])
+    expect(json.problems[0].message).toBe(
+      "The new pull request of 'has space' would have the branch 'spr/has space', named for its bookmark, which is not a valid git branch name. Rename the bookmark (`jj bookmark rename '\"has space\"' <name>`) and set the entry's tip to the new name.",
+    )
+    const out = await stack.tryJjack("submit")
+    expect(out.success, `submit should refuse:\n${out.text}`).toBe(false)
+    nothingPushed(env, [], [])
+  })
+
   it("a_long_title_gives_a_short_branch_name", async ({ expect }) => {
     await using env = await TestEnv.create()
     const a = await change(env, "a")
@@ -909,12 +1050,13 @@ describe.concurrent("adopt", () => {
     expect(stack.read()).toEqual(file)
     expect(await tracked(env, "feat-b")).toBe(true)
 
-    // They get new pull requests on jjack's branches.
+    // They get new pull requests on jjack's branches, named for the bookmarks.
     await stack.jjack("submit", ["-m", "unused"])
     const prs = stack.prs()
     expect(prs).not.toContain(closed)
-    expect(env.pr(prs[0]).headRef).toBe("spr/a")
-    expect(env.pr(prs[1]).headRef).toBe("spr/b")
+    expect(env.pr(prs[0]).headRef).toBe("spr/feat-a")
+    expect(env.pr(prs[1]).headRef).toBe("spr/feat-b")
+    expect(env.pr(prs[2]).headRef).toBe("spr/c")
   })
 
   it("adopt_can_copy_the_title_and_body_from_github", async ({ expect }) => {
@@ -1227,8 +1369,26 @@ describe.concurrent("land, sync, and close", () => {
     await using env = await TestEnv.create()
     const [stack, groups, prs] = await submitted(env)
     await stack.jjack("close", ["--pr", "b"])
+    // C still targets spr/b, so close kept it, and the new pull request adds
+    // to it.
+    const oldHead = env.branch("spr/b")!
+    expect(oldHead).toBeDefined()
+    const json = await stack.statusJson()
+    expect(json.problems).toEqual([])
+    expect(json.entries[1].branch).toBe("spr/b")
+    expect(actionTexts(json, 1)).toEqual([
+      "open a pull request from the branch spr/b, adding commits to what a closed pull request left on it",
+    ])
+    // An edit since the close goes on top of the old head.
+    await env.jj(["edit", groups[1][2]])
+    writeFileSync(join(env.work, "b3.txt"), "b3, revised\n")
+    await env.jj(["new", groups[2][0]])
     await stack.jjack("submit", ["-m", "reopen B"])
     const now = stack.prs()
+    expect(env.pr(now[1]).headRef).toBe("spr/b")
+    expect(env.isAncestor(oldHead, env.branch("spr/b")!), "no force push").toBe(true)
+    expect(env.pr(now[2]).state).toBe("open")
+    expect(env.pr(now[2]).baseRef).toBe("spr/b")
     expect([now[0], now[2]]).toEqual([prs[0], prs[2]])
     expect(prs, "B gets a new pull request").not.toContain(now[1])
     await env.checkPr(

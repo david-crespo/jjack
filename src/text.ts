@@ -8,10 +8,12 @@ import type { Config, Hints, PullRequest, Source, Text, TextParts } from "./mode
 /** The revset of the main branch as jj sees it, e.g. `main@origin`. A name
  * that jj can't read as a bare symbol is quoted: `"my branch"@origin`. */
 export function trunkRevset(config: Pick<Config, "main" | "remote">): string {
-  const symbol = (name: string) =>
-    /^\w+([-+./]\w+)*$/.test(name) ? name : JSON.stringify(name)
   return `${symbol(config.main)}@${symbol(config.remote)}`
 }
+
+/** A name as jj reads it, quoted when it can't be a bare symbol */
+export const symbol = (name: string) =>
+  /^\w+([-+./]\w+)*$/.test(name) ? name : JSON.stringify(name)
 
 /** The main branch's remote-tracking ref */
 export const mainRef = (config: Config) => `refs/remotes/${config.remote}/${config.main}`

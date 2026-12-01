@@ -392,6 +392,12 @@ export class Repo {
     return heads
   }
 
+  /** Whether git accepts `name` as a branch name */
+  async isBranchName(name: string): Promise<boolean> {
+    const output = await this.git(["check-ref-format", "--branch", name])
+    return output.success && output.stdout.trim() === name
+  }
+
   /** The branch names under refs/remotes/<remote>/ */
   async remoteTrackingBranches(): Promise<Set<string>> {
     const prefix = `refs/remotes/${this.remote}/`

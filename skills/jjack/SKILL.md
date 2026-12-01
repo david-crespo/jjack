@@ -72,6 +72,11 @@ it), ignore it and then run `jj file untrack <path>`.
 
 - `tip` is a local bookmark or a change ID for the PR's top change. The PR's
   changes run from its tip down to the tip below it, or to the main branch.
+  A new PR's branch is the branch prefix plus the bookmark's name, or plus a
+  slug of the title for a change ID. jjack pushes that branch, not the
+  bookmark. If a closed PR of the same changes left the bookmark's branch
+  on GitHub, the new PR adds commits on top of it. An existing PR keeps its
+  branch when the bookmark is renamed.
 - `body` is a markdown file, relative to the stack file's directory. A `# `
   heading at its start is the PR's title, and the rest is the PR's
   description. `title` is for an entry without a body file or heading.
@@ -96,8 +101,11 @@ that `init` wrote.
    what changed since the last push (`sincePushed`), what `submit` would do
    (`actions`, each `{ kind, text }`, where `text` is the sentence `status`
    prints; empty when the entry is up to date, and absent when the entry is
-   merged or a problem prevents planning it), any title or body edited only
-   on GitHub (`keptFromGithub`), and `problems`. Each change has its full `changeId` and
+   merged or a problem prevents planning it), the PR's branch (`branch`: an
+   existing PR's head, or the branch `submit` would push for a new one;
+   absent for a merged entry, and for a new one with neither a bookmark tip
+   nor a title), any
+   title or body edited only on GitHub (`keptFromGithub`), and `problems`. Each change has its full `changeId` and
    `commit`, and `pushedCommit`: the commit ID of its version as of the last
    `submit`,
    or null for a change that is new since then. Handle every problem before
@@ -216,6 +224,12 @@ These need the user's decision:
   the user which prefix they want. For the token, ask them to run
   `gh auth login`.
 - `conflicts`: resolve the conflicts with the user.
+- `branch_taken`, `branch_invalid`: the branch named for an entry's bookmark
+  is not a valid git branch name, or is already on GitHub. A branch that a
+  closed PR of the same changes left, with nothing pushed to it since, is
+  reused and is not a problem. Ask the user for a new bookmark name, then
+  rename the bookmark (`jj bookmark rename <old> <new>`) and set the entry's
+  `tip` to it.
 - `closed`: a PR was closed. Ask whether to drop the entry (see "Drop a PR")
   or open a new PR. For a new one, remove the keys the message lists, or the
   `Pull Request:` line, and then `submit` opens it. From `close`, the PR is

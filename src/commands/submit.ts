@@ -87,6 +87,9 @@ async function submitFile(ctx: Ctx, path: string, options: SubmitOptions) {
     changes: entry.resolved.members,
     pullRequest: entry.pullRequest,
     text: entry.wanted!,
+    ...(entry.branch === null
+      ? {}
+      : { branch: entry.branch, reuseBranch: entry.reuseBranch }),
   }))
   return publish(ctx, { file: path }, planned, options, {
     async published(i, tipCommit, number) {

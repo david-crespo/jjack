@@ -76,6 +76,11 @@ export type ProblemCode =
   | "text_changed_both"
   /** A GitHub stack has an open pull request the file doesn't list */
   | "unlisted_in_stack"
+  /** A new pull request's branch, named for the bookmark at its tip, is on
+   * the remote already, and no closed pull request of its changes left it */
+  | "branch_taken"
+  /** The bookmark at the tip gives a branch name git refuses */
+  | "branch_invalid"
 
 export interface Problem {
   code: ProblemCode
@@ -206,6 +211,12 @@ export interface Planned {
   pullRequest: PullRequest | null
   /** The title and body it should have on GitHub after the run */
   text: Text
+  /** The branch a new pull request gets: the prefix and the name of the
+   * bookmark at its tip. Without it, the branch is named for the title. */
+  branch?: string
+  /** Whether `branch` is on the remote already, left by a closed pull
+   * request of these changes. The new pull request adds commits on top of it. */
+  reuseBranch?: boolean
 }
 
 export interface GitHubStack {
@@ -391,6 +402,10 @@ export interface StatusEntry extends LocalEntry {
   // The rest only for an entry that was checked (not merged):
   title?: string
   titleFrom?: "heading" | "key"
+  /** The pull request's branch: an existing one's head, or the one `submit`
+   * would push for a new one. Absent for a merged entry, and for a new one
+   * with neither a bookmark tip nor a title. */
+  branch?: string
   state?: PrState
   /** What submit would do, each with the sentence `status` prints. Empty
    * when the entry is up to date. Absent when the entry wasn't planned: it is

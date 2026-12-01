@@ -298,8 +298,9 @@ describe.concurrent("the library", () => {
     const checked = await status(ctx, stack.path)
     expect(checked.entries.map((e) => e.actions)).toEqual([
       [],
-      [{ kind: "open", text: "open a pull request" }],
+      [{ kind: "open", text: "open a pull request from the branch spr/change-b" }],
     ])
+    expect(checked.entries.map((e) => e.branch)).toEqual(["feat-a", "spr/change-b"])
     expect(checked.entries[0]).toMatchObject({
       tip: "feat-a",
       pr: number,

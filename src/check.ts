@@ -1,6 +1,7 @@
 // Validation of a resolved stack file against GitHub: entry titles and bodies,
-// pull request states, text conflicts between the file and GitHub, and
-// unlisted pull requests in the same GitHub stack.
+// pull request states, text conflicts between the file and GitHub, branches
+// named for bookmarks that are invalid or taken, and unlisted pull requests in
+// the same GitHub stack.
 
 import type { Ctx } from "./context.ts"
 import {
@@ -21,6 +22,7 @@ import {
   githubText,
   sameText,
   shellWord,
+  symbol,
   textHash,
 } from "./text.ts"
 
@@ -34,6 +36,14 @@ export interface Checked {
    * file's, or GitHub's when only GitHub's changed since the last push. null
    * when they can't be read or both changed. */
   wanted: Text | null
+  /** The branch of a new pull request whose tip is a bookmark: the prefix and
+   * the bookmark's name. null when it has a pull request or its tip is a
+   * change ID, whose new pull request's branch is named for its title. */
+  branch: string | null
+  /** Whether `branch` is on the remote already, left by a closed pull
+   * request of the entry's changes, so the new pull request adds commits on
+   * top of it */
+  reuseBranch: boolean
 }
 
 /** Whether `wanted` is the file's text, so `submit` records it in `synced` */
@@ -52,7 +62,8 @@ export const keptFromGithub = (checked: Checked): TextParts | null =>
 /**
  * Check the entries in `resolution` (bottom first) for everything `submit`
  * refuses on: the problems `resolve` finds, entries without a title, pull
- * requests that merged or were closed, open pull requests in their GitHub
+ * requests that merged or were closed, new pull requests whose branch, named
+ * for the bookmark at the tip, is invalid or taken, open pull requests in their GitHub
  * stack that the file doesn't list, and titles and bodies that changed both
  * in the file and on GitHub since the last push (unless `overwriteGithub`).
  * `dir` is the stack file's directory, and `name` its path, for messages.
@@ -114,10 +125,96 @@ export async function check(
         })
       }
     }
-    entries.push({ resolved: entryResolved, text, pullRequest: pr, wanted })
+    const branch =
+      pr === null && entryResolved.tipKind === "bookmark"
+        ? ctx.config.branchPrefix + tip
+        : null
+    entries.push({
+      resolved: entryResolved,
+      text,
+      pullRequest: pr,
+      wanted,
+      branch,
+      reuseBranch: false,
+    })
   }
+  problems.push(...(await checkBookmarkBranches(ctx, file, entries)))
   problems.push(...(await unlistedInStacks(ctx, file, name, entries)))
   return { entries, problems }
+}
+
+/**
+ * Check the branches of new pull requests named for the bookmark at the tip.
+ * Each has to be a valid branch name, and not be another entry's pull
+ * request's. One that is on the remote already is taken, unless a closed pull
+ * request of the entry's changes left it: then `reuseBranch` is set. The user
+ * chose the name, so it gets no number added as a title's does.
+ */
+async function checkBookmarkBranches(
+  ctx: Ctx,
+  file: StackFile,
+  entries: Checked[],
+): Promise<Problem[]> {
+  const problems: Problem[] = []
+  const named: Checked[] = []
+  const rename = (tip: string) =>
+    `Rename the bookmark (\`jj bookmark rename ${shellWord(symbol(tip))} <name>\`) and set the entry's tip to the new name.`
+  for (const entry of entries) {
+    if (entry.branch === null) continue
+    if (await ctx.repo.isBranchName(entry.branch)) {
+      named.push(entry)
+      continue
+    }
+    const tip = file.prs[entry.resolved.index].tip
+    problems.push({
+      code: "branch_invalid",
+      tip,
+      message: `The new pull request of '${tip}' would have the branch '${entry.branch}', named for its bookmark, which is not a valid git branch name. ${rename(tip)}`,
+    })
+  }
+  if (named.length === 0) return problems
+  const onRemote = await ctx.repo.remoteHeads(named.map((e) => `refs/heads/${e.branch}`))
+  for (const entry of named) {
+    const branch = entry.branch!
+    const owner = entries.find((e) => e.pullRequest?.head === branch)?.pullRequest
+    if (owner === undefined && !onRemote.has(branch)) continue
+    // Whether a closed pull request left it is unknown until the changes are
+    if (owner === undefined && entry.resolved.members.length === 0) continue
+    if (owner === undefined && (await leftByClosed(ctx, entry, branch))) {
+      entry.reuseBranch = true
+      continue
+    }
+    const tip = file.prs[entry.resolved.index].tip
+    const where = owner
+      ? `the branch of #${owner.number}`
+      : `already on ${ctx.config.remote}, and no closed pull request of its changes left it`
+    problems.push({
+      code: "branch_taken",
+      tip,
+      message: `The new pull request of '${tip}' would have the branch ${branch}, named for its bookmark, but that is ${where}. ${rename(tip)}`,
+    })
+  }
+  return problems
+}
+
+/**
+ * Whether `branch`, on the remote, is what a closed pull request of `entry`
+ * left, as when `close` keeps the branch of a pull request that another one
+ * targets: no pull request with it as its head is open, one is closed without
+ * merging, and its tree is that of a version of the entry's top change, which
+ * is what jjack pushes. A commit pushed to it since then makes it taken.
+ */
+async function leftByClosed(ctx: Ctx, entry: Checked, branch: string): Promise<boolean> {
+  const { repo } = ctx
+  const states = (await ctx.gh.pullRequestsForBranch(branch)).map((pr) => pr.state)
+  if (!states.includes("closed") || states.includes("open")) return false
+  const head = (await repo.fetchBranches([branch])).get(branch) ?? null
+  const tree = head === null ? null : await repo.treeIfPresent(head)
+  if (tree === null) return false
+  for (const version of await repo.evolog(entry.resolved.members.at(-1)!.commit)) {
+    if ((await repo.tree(version)) === tree) return true
+  }
+  return false
 }
 
 /** The title and body an existing pull request should have: the file's when
