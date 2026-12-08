@@ -19,6 +19,14 @@ Keep the dependency graph acyclic and pointing downward through these layers:
 - `commander` is a devDependency bundled into `dist/jjack.js` by `tsdown`. Keep `src/index.ts` and everything it imports free of `commander`.
 - `tsdown` also builds the library, `dist/index.js` with `dist/index.d.ts`, which is what the package exports. `prepack` runs the build, so the published package has it.
 
+## Releasing
+
+`.github/workflows/publish.yml` stages releases of `jjack` on npm through npm trusted publishing. The package's trusted publisher on npmjs.com allows staging only, and it is tied to this repo and that workflow filename. Renaming the file breaks releases until the trusted publisher is deleted and created again.
+
+1. Bump `version` in `package.json` and merge that to `main`.
+2. Publish a GitHub release tagged `v<version>`: `gh release create v0.2.0 --target main --generate-notes`. The workflow runs CI, then checks that the tag matches `package.json`.
+3. When the workflow finishes, a maintainer approves the staged version, which needs 2FA: on npmjs.com under Staged Packages, or with `npm stage approve <stage-id>` (get the ID from `npm stage list jjack`).
+
 ## Verification
 
 Run `npm run ci` after edits (`tsc`, `oxlint`, `oxfmt --check`, the build, a smoke test of `dist`, and `vitest` against an in-process fake GitHub). `.github/workflows/ci.yml` runs the same on pushes to `main` and on pull requests. Run `npm run fmt` to format with `oxfmt`.

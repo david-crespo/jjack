@@ -1,0 +1,44 @@
+name: Publish
+
+# Publishing a GitHub release stages that version on npm. The version is
+# installable only after a maintainer approves it, on npmjs.com or with
+# `npm stage approve`.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm trusted publishing: the job authenticates to npm with a GitHub
+      # OIDC token, so there is no npm token in the repo's secrets
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Check that the tag matches the package version
+        run: |
+          tag="v$(jq --raw-output .version package.json)"
+          if [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::Release tag $GITHUB_REF_NAME does not match the package.json version ($tag)"
+            exit 1
+          fi
+      - run: npm ci
+      # prepack builds dist. Without --provenance, npm generates provenance
+      # only for a package that is already public, so the first release would
+      # have none. With these flags, every release has it, and the command
+      # fails if npm can't generate it.
+      - run: npm stage publish --provenance --access public
