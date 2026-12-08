@@ -1,8 +1,6 @@
 name: Publish
 
-# Publishing a GitHub release stages that version on npm. The version is
-# installable only after a maintainer approves it, on npmjs.com or with
-# `npm stage approve`.
+# Publishing a GitHub release publishes that version to npm
 on:
   release:
     types: [published]
@@ -41,4 +39,4 @@ jobs:
       # only for a package that is already public, so the first release would
       # have none. With these flags, every release has it, and the command
       # fails if npm can't generate it.
-      - run: npm stage publish --provenance --access public
+      - run: npm publish --provenance --access public

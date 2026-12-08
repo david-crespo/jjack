@@ -21,11 +21,10 @@ Keep the dependency graph acyclic and pointing downward through these layers:
 
 ## Releasing
 
-`.github/workflows/publish.yml` stages releases of `jjack` on npm through npm trusted publishing. The package's trusted publisher on npmjs.com allows staging only, and it is tied to this repo and that workflow filename. Renaming the file breaks releases until the trusted publisher is deleted and created again.
+`.github/workflows/publish.yml` publishes releases of `jjack` to npm through npm trusted publishing. The package's trusted publisher on npmjs.com is tied to this repo and that workflow filename. Renaming the file breaks releases until the trusted publisher is deleted and created again.
 
 1. Bump `version` in `package.json` and merge that to `main`.
-2. Publish a GitHub release tagged `v<version>`: `gh release create v0.2.0 --target main --generate-notes`. The workflow runs CI, then checks that the tag matches `package.json`.
-3. When the workflow finishes, a maintainer approves the staged version, which needs 2FA: on npmjs.com under Staged Packages, or with `npm stage approve <stage-id>` (get the ID from `npm stage list jjack`).
+2. Publish a GitHub release tagged `v<version>`: `gh release create v0.2.0 --target main --generate-notes`. The workflow runs CI, checks that the tag matches `package.json`, and publishes the version.
 
 ## Verification
 
