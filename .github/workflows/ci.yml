@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # The publish workflow runs this before it stages a release
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The tests run the real jj
+      - name: Install jj
+        run: |
+          gh release download --repo jj-vcs/jj --pattern '*-x86_64-unknown-linux-musl.tar.gz' --output - |
+            sudo tar --extract --gzip --directory /usr/local/bin ./jj
+          jj --version
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: npm ci
+      - run: npm run ci

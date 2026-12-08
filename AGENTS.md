@@ -21,4 +21,4 @@ Keep the dependency graph acyclic and pointing downward through these layers:
 
 ## Verification
 
-Run `npm run ci` after edits (`tsc`, `oxlint`, `oxfmt --check`, the build, a smoke test of `dist`, and `vitest` against an in-process fake GitHub). Run `npm run fmt` to format with `oxfmt`.
+Run `npm run ci` after edits (`tsc`, `oxlint`, `oxfmt --check`, the build, a smoke test of `dist`, and `vitest` against an in-process fake GitHub). `.github/workflows/ci.yml` runs the same on pushes to `main` and on pull requests. Run `npm run fmt` to format with `oxfmt`.
