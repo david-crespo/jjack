@@ -17,7 +17,8 @@ Keep the dependency graph acyclic and pointing downward through these layers:
 
 - Node 24 runs the `.ts` files directly by stripping types. Stick to erasable syntax (`erasableSyntaxOnly`), `verbatimModuleSyntax`, and explicit `.ts` extensions on relative imports.
 - `commander` is a devDependency bundled into `dist/jjack.js` by `tsdown`. Keep `src/index.ts` and everything it imports free of `commander`.
+- `tsdown` also builds the library, `dist/index.js` with `dist/index.d.ts`, which is what the package exports. `prepack` runs the build, so the published package has it.
 
 ## Verification
 
-Run `npm run ci` after edits (`tsc`, `oxlint`, `oxfmt --check`, and `vitest` against an in-process fake GitHub). Run `npm run fmt` to format with `oxfmt`.
+Run `npm run ci` after edits (`tsc`, `oxlint`, `oxfmt --check`, the build, a smoke test of `dist`, and `vitest` against an in-process fake GitHub). Run `npm run fmt` to format with `oxfmt`.

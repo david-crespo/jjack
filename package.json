@@ -1,19 +1,26 @@
 {
   "name": "jjack",
   "version": "0.1.0",
-  "private": true,
   "description": "Open, update, land, and clean up stacks of GitHub pull requests from jj changes",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/david-crespo/jjack.git"
+  },
   "bin": {
     "jjack": "dist/jjack.js"
   },
   "files": [
     "dist",
-    "src"
+    "skills",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
   "scripts": {
     "build": "rm -rf dist && tsdown",
@@ -23,7 +30,8 @@
     "lint": "oxlint",
     "tsc": "tsc --noEmit",
     "test": "vitest run",
-    "ci": "npm run tsc && npm run lint && npm run fmt:check && npm test"
+    "smoke": "node dist/jjack.js --version && node --input-type=module --eval \"import 'jjack'\"",
+    "ci": "npm run tsc && npm run lint && npm run fmt:check && npm run build && npm run smoke && npm test"
   },
   "devDependencies": {
     "@commander-js/extra-typings": "^15.1.0",

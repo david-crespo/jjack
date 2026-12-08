@@ -80,7 +80,13 @@ We want [interdiff](https://gist.github.com/thoughtpolice/9c45287550a56b2047c631
 
 ## Install
 
-Requires Node 24 or later, `jj`, and `git`. It also needs `gh` unless you pass `--token` or [set `jjack.token`](#configuration). From a checkout of this repository:
+Requires Node 24 or later, `jj`, and `git`. It also needs `gh` unless you pass `--token` or [set `jjack.token`](#configuration).
+
+```sh
+npm install --global jjack
+```
+
+Or, from a checkout of this repository:
 
 ```sh
 npm install && npm run build && npm install --global .
@@ -141,11 +147,13 @@ If you use a coding agent, point it at [`skills/jjack/SKILL.md`](skills/jjack/SK
 
 [`src/index.ts`](src/index.ts) exports one function per command (`submit`, `land`, `sync`, etc.), context helpers (`openContext`, `openLocalContext`, `resolveStack`), `captureOut`, `JjackError`, and their types. Each function returns the same typed result as `--json` and throws `JjackError` on error.
 
-Because the entry point is TypeScript source (run directly by Node 24, which disables type stripping inside `node_modules`), depend on jjack by local path:
+The package exports built JavaScript with its types, since Node doesn't strip types inside `node_modules`:
 
-```json
-{ "dependencies": { "jjack": "file:../jjack" } }
+```sh
+npm install jjack
 ```
+
+To work on jjack and a package that uses it together, `npm link` the checkout there and run `npm run build` after a change.
 
 ```ts
 import { captureOut, JjackError, land, openContext, submit } from "jjack"
