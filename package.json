@@ -1,6 +1,6 @@
 {
   "name": "jjack",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Open, update, land, and clean up stacks of GitHub pull requests from jj changes",
   "license": "MIT",
   "repository": {
